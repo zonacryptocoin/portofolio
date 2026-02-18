@@ -20,4 +20,13 @@ describe('typescript-build-output', () => {
     await next.build()
     expect(next.cliOutput).toContain('Finished TypeScript')
   })
+
+  it('should emit cache-life types during build', async () => {
+    await next.build()
+    const content = await next.readFile('.next/types/cache-life.d.ts')
+
+    expect(content).toContain(
+      'export function cacheLife(profile: "frequent"): void'
+    )
+  })
 })
