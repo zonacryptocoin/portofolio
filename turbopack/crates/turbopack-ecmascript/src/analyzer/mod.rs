@@ -461,7 +461,7 @@ pub enum JsValue {
     /// A function reference. The return value might contain [JsValue::Argument]
     /// placeholders that need to be replaced when calling this function.
     /// `(total_node_count, func_ident, return_value)`
-    Function(u32, u32, Box<JsValue>),
+    Function(u32, u32, Arc<JsValue>),
 
     // OPERATIONS
     // ----------------------------
@@ -473,45 +473,45 @@ pub enum JsValue {
     /// is string.
     Add(u32, Vec<JsValue>),
     /// Logical negation `!expr`
-    Not(u32, Box<JsValue>),
+    Not(u32, Arc<JsValue>),
     /// Logical operator chain e. g. `expr && expr`
     Logical(u32, LogicalOperator, Vec<JsValue>),
     /// Binary expression e. g. `expr == expr`
-    Binary(u32, Box<JsValue>, BinaryOperator, Box<JsValue>),
+    Binary(u32, Arc<JsValue>, BinaryOperator, Arc<JsValue>),
     /// A constructor call.
     /// `(total_node_count, callee, args)`
-    New(u32, Box<JsValue>, Vec<JsValue>),
+    New(u32, Arc<JsValue>, Vec<JsValue>),
     /// A function call without a `this` context.
     /// `(total_node_count, callee, args)`
-    Call(u32, Box<JsValue>, Vec<JsValue>),
+    Call(u32, Arc<JsValue>, Vec<JsValue>),
     /// A super call to the parent constructor.
     /// `(total_node_count, args)`
     SuperCall(u32, Vec<JsValue>),
     /// A function call with a `this` context.
     /// `(total_node_count, obj, prop, args)`
-    MemberCall(u32, Box<JsValue>, Box<JsValue>, Vec<JsValue>),
+    MemberCall(u32, Arc<JsValue>, Arc<JsValue>, Vec<JsValue>),
     /// A member access `obj[prop]`
     /// `(total_node_count, obj, prop)`
-    Member(u32, Box<JsValue>, Box<JsValue>),
+    Member(u32, Arc<JsValue>, Arc<JsValue>),
     /// A tenary operator `test ? cons : alt`
     /// `(total_node_count, test, cons, alt)`
-    Tenary(u32, Box<JsValue>, Box<JsValue>, Box<JsValue>),
+    Tenary(u32, Arc<JsValue>, Arc<JsValue>, Arc<JsValue>),
     /// A promise resolving to some value
     /// `(total_node_count, value)`
-    Promise(u32, Box<JsValue>),
+    Promise(u32, Arc<JsValue>),
     /// An await call (potentially) unwrapping a promise.
     /// `(total_node_count, value)`
-    Awaited(u32, Box<JsValue>),
+    Awaited(u32, Arc<JsValue>),
 
     /// A for-of loop
     ///
     /// `(total_node_count, iterable)`
-    Iterated(u32, Box<JsValue>),
+    Iterated(u32, Arc<JsValue>),
 
     /// A `typeof` expression.
     ///
     /// `(total_node_count, operand)`
-    TypeOf(u32, Box<JsValue>),
+    TypeOf(u32, Arc<JsValue>),
 
     // PLACEHOLDERS
     // ----------------------------
@@ -674,6 +674,11 @@ impl Default for JsValue {
         JsValue::unknown_empty(false, "")
     }
 }
+
+/// A shared default Arc<JsValue> used as a placeholder when swapping Arc children
+/// out of a node. Using a shared static avoids allocating a new Arc on every swap.
+static DEFAULT_JS_VALUE_ARC: Lazy<Arc<JsValue>> =
+    Lazy::new(|| Arc::new(JsValue::unknown_empty(false, "")));
 
 impl Display for ObjectPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -941,7 +946,7 @@ impl JsValue {
         )
     }
 
-    pub fn tenary(test: Box<JsValue>, cons: Box<JsValue>, alt: Box<JsValue>) -> Self {
+    pub fn tenary(test: Arc<JsValue>, cons: Arc<JsValue>, alt: Arc<JsValue>) -> Self {
         Self::Tenary(
             1 + test.total_nodes() + cons.total_nodes() + alt.total_nodes(),
             test,
@@ -950,11 +955,11 @@ impl JsValue {
         )
     }
 
-    pub fn iterated(iterable: Box<JsValue>) -> Self {
+    pub fn iterated(iterable: Arc<JsValue>) -> Self {
         Self::Iterated(1 + iterable.total_nodes(), iterable)
     }
 
-    pub fn equal(a: Box<JsValue>, b: Box<JsValue>) -> Self {
+    pub fn equal(a: Arc<JsValue>, b: Arc<JsValue>) -> Self {
         Self::Binary(
             1 + a.total_nodes() + b.total_nodes(),
             a,
@@ -963,7 +968,7 @@ impl JsValue {
         )
     }
 
-    pub fn not_equal(a: Box<JsValue>, b: Box<JsValue>) -> Self {
+    pub fn not_equal(a: Arc<JsValue>, b: Arc<JsValue>) -> Self {
         Self::Binary(
             1 + a.total_nodes() + b.total_nodes(),
             a,
@@ -972,7 +977,7 @@ impl JsValue {
         )
     }
 
-    pub fn strict_equal(a: Box<JsValue>, b: Box<JsValue>) -> Self {
+    pub fn strict_equal(a: Arc<JsValue>, b: Arc<JsValue>) -> Self {
         Self::Binary(
             1 + a.total_nodes() + b.total_nodes(),
             a,
@@ -981,7 +986,7 @@ impl JsValue {
         )
     }
 
-    pub fn strict_not_equal(a: Box<JsValue>, b: Box<JsValue>) -> Self {
+    pub fn strict_not_equal(a: Arc<JsValue>, b: Arc<JsValue>) -> Self {
         Self::Binary(
             1 + a.total_nodes() + b.total_nodes(),
             a,
@@ -990,11 +995,11 @@ impl JsValue {
         )
     }
 
-    pub fn logical_not(inner: Box<JsValue>) -> Self {
+    pub fn logical_not(inner: Arc<JsValue>) -> Self {
         Self::Not(1 + inner.total_nodes(), inner)
     }
 
-    pub fn type_of(operand: Box<JsValue>) -> Self {
+    pub fn type_of(operand: Arc<JsValue>) -> Self {
         Self::TypeOf(1 + operand.total_nodes(), operand)
     }
 
@@ -1031,7 +1036,7 @@ impl JsValue {
         Self::Function(
             1 + return_value.total_nodes(),
             func_ident,
-            Box::new(return_value),
+            Arc::new(return_value),
         )
     }
 
@@ -1063,11 +1068,11 @@ impl JsValue {
         }
     }
 
-    pub fn new(f: Box<JsValue>, args: Vec<JsValue>) -> Self {
+    pub fn new(f: Arc<JsValue>, args: Vec<JsValue>) -> Self {
         Self::New(1 + f.total_nodes() + total_nodes(&args), f, args)
     }
 
-    pub fn call(f: Box<JsValue>, args: Vec<JsValue>) -> Self {
+    pub fn call(f: Arc<JsValue>, args: Vec<JsValue>) -> Self {
         Self::Call(1 + f.total_nodes() + total_nodes(&args), f, args)
     }
 
@@ -1075,7 +1080,7 @@ impl JsValue {
         Self::SuperCall(1 + total_nodes(&args), args)
     }
 
-    pub fn member_call(o: Box<JsValue>, p: Box<JsValue>, args: Vec<JsValue>) -> Self {
+    pub fn member_call(o: Arc<JsValue>, p: Arc<JsValue>, args: Vec<JsValue>) -> Self {
         Self::MemberCall(
             1 + o.total_nodes() + p.total_nodes() + total_nodes(&args),
             o,
@@ -1084,7 +1089,7 @@ impl JsValue {
         )
     }
 
-    pub fn member(o: Box<JsValue>, p: Box<JsValue>) -> Self {
+    pub fn member(o: Arc<JsValue>, p: Arc<JsValue>) -> Self {
         Self::Member(1 + o.total_nodes() + p.total_nodes(), o, p)
     }
 
@@ -1093,10 +1098,10 @@ impl JsValue {
         if let JsValue::Promise(_, _) = operand {
             return operand;
         }
-        Self::Promise(1 + operand.total_nodes(), Box::new(operand))
+        Self::Promise(1 + operand.total_nodes(), Arc::new(operand))
     }
 
-    pub fn awaited(operand: Box<JsValue>) -> Self {
+    pub fn awaited(operand: Arc<JsValue>) -> Self {
         Self::Awaited(1 + operand.total_nodes(), operand)
     }
 
@@ -2137,9 +2142,9 @@ impl JsValue {
                     shortcircuit_if_known(list, JsValue::is_not_nullish, JsValue::is_truthy)
                 }
             },
-            JsValue::Binary(_, box a, op, box b) => {
+            JsValue::Binary(_, a, op, b) => {
                 let (positive_op, negate) = op.positive_op();
-                match (positive_op, a, b) {
+                match (positive_op, a.as_ref(), b.as_ref()) {
                     (
                         PositiveBinaryOperator::StrictEqual,
                         JsValue::Constant(a),
@@ -2321,20 +2326,23 @@ impl JsValue {
                 logical_property: _,
             } => merge_if_known(values, JsValue::is_string),
 
-            JsValue::Call(
-                _,
-                box JsValue::WellKnownFunction(
-                    WellKnownFunctionKind::RequireResolve
-                    | WellKnownFunctionKind::PathJoin
-                    | WellKnownFunctionKind::PathResolve(..)
-                    | WellKnownFunctionKind::OsArch
-                    | WellKnownFunctionKind::OsPlatform
-                    | WellKnownFunctionKind::PathDirname
-                    | WellKnownFunctionKind::PathToFileUrl
-                    | WellKnownFunctionKind::ProcessCwd,
-                ),
-                _,
-            ) => Some(true),
+            JsValue::Call(_, callee, _)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(
+                        WellKnownFunctionKind::RequireResolve
+                            | WellKnownFunctionKind::PathJoin
+                            | WellKnownFunctionKind::PathResolve(..)
+                            | WellKnownFunctionKind::OsArch
+                            | WellKnownFunctionKind::OsPlatform
+                            | WellKnownFunctionKind::PathDirname
+                            | WellKnownFunctionKind::PathToFileUrl
+                            | WellKnownFunctionKind::ProcessCwd,
+                    )
+                ) =>
+            {
+                Some(true)
+            }
 
             JsValue::Awaited(_, operand) => match &**operand {
                 JsValue::Promise(_, v) => v.is_string(),
@@ -2495,6 +2503,175 @@ fn shortcircuit_if_known<T: Copy>(
 
 // Visiting
 impl JsValue {
+    /// Takes all children out of the value by swapping them with defaults.
+    /// For `Arc<JsValue>` children, swaps the Arc itself and uses `Arc::unwrap_or_clone`
+    /// to avoid the unnecessary clone that `Arc::make_mut` would trigger when refcount > 1.
+    /// Each taken child is passed to `visitor`. The remaining shell can be stored for later
+    /// reconstruction via `put_children_from_done`.
+    pub fn take_children(&mut self, visitor: &mut impl FnMut(JsValue)) {
+        fn take_arc(arc: &mut Arc<JsValue>) -> JsValue {
+            let taken = std::mem::replace(arc, DEFAULT_JS_VALUE_ARC.clone());
+            Arc::try_unwrap(taken).unwrap_or_else(|arc| (*arc).clone())
+        }
+
+        match self {
+            JsValue::Alternatives { values: list, .. }
+            | JsValue::Concat(_, list)
+            | JsValue::Add(_, list)
+            | JsValue::Logical(_, _, list)
+            | JsValue::Array { items: list, .. } => {
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::Not(_, value)
+            | JsValue::Iterated(_, value)
+            | JsValue::TypeOf(_, value)
+            | JsValue::Promise(_, value)
+            | JsValue::Awaited(_, value) => {
+                visitor(take_arc(value));
+            }
+            JsValue::Object { parts, .. } => {
+                for item in parts.iter_mut() {
+                    match item {
+                        ObjectPart::KeyValue(key, value) => {
+                            visitor(take(key));
+                            visitor(take(value));
+                        }
+                        ObjectPart::Spread(value) => {
+                            visitor(take(value));
+                        }
+                    }
+                }
+            }
+            JsValue::New(_, callee, list) | JsValue::Call(_, callee, list) => {
+                visitor(take_arc(callee));
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::SuperCall(_, list) => {
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::MemberCall(_, obj, prop, list) => {
+                visitor(take_arc(obj));
+                visitor(take_arc(prop));
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::Function(_, _, return_value) => {
+                visitor(take_arc(return_value));
+            }
+            JsValue::Binary(_, a, _, b) => {
+                visitor(take_arc(a));
+                visitor(take_arc(b));
+            }
+            JsValue::Tenary(_, test, cons, alt) => {
+                visitor(take_arc(test));
+                visitor(take_arc(cons));
+                visitor(take_arc(alt));
+            }
+            JsValue::Member(_, obj, prop) => {
+                visitor(take_arc(obj));
+                visitor(take_arc(prop));
+            }
+            JsValue::Constant(_)
+            | JsValue::FreeVar(_)
+            | JsValue::Variable(_)
+            | JsValue::Module(..)
+            | JsValue::Url(_, _)
+            | JsValue::WellKnownObject(_)
+            | JsValue::WellKnownFunction(_)
+            | JsValue::Unknown { .. }
+            | JsValue::Argument(..) => {}
+        }
+    }
+
+    /// Reconstructs children from a done stack (LIFO order).
+    /// This is the inverse of `take_children` — pops children from `done` and puts them back
+    /// into the shell. For `Arc<JsValue>` children, wraps in `Arc::new` directly.
+    /// Updates total_nodes after reconstruction.
+    pub fn put_children_from_done(&mut self, done: &mut Vec<JsValue>) {
+        match self {
+            JsValue::Alternatives { values: list, .. }
+            | JsValue::Concat(_, list)
+            | JsValue::Add(_, list)
+            | JsValue::Logical(_, _, list)
+            | JsValue::Array { items: list, .. } => {
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::Not(_, value)
+            | JsValue::Iterated(_, value)
+            | JsValue::TypeOf(_, value)
+            | JsValue::Promise(_, value)
+            | JsValue::Awaited(_, value) => {
+                *value = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Object { parts, .. } => {
+                for item in parts.iter_mut() {
+                    match item {
+                        ObjectPart::KeyValue(key, value) => {
+                            *key = done.pop().unwrap();
+                            *value = done.pop().unwrap();
+                        }
+                        ObjectPart::Spread(value) => {
+                            *value = done.pop().unwrap();
+                        }
+                    }
+                }
+            }
+            JsValue::New(_, callee, list) | JsValue::Call(_, callee, list) => {
+                *callee = Arc::new(done.pop().unwrap());
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::SuperCall(_, list) => {
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::MemberCall(_, obj, prop, list) => {
+                *obj = Arc::new(done.pop().unwrap());
+                *prop = Arc::new(done.pop().unwrap());
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::Function(_, _, return_value) => {
+                *return_value = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Binary(_, a, _, b) => {
+                *a = Arc::new(done.pop().unwrap());
+                *b = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Tenary(_, test, cons, alt) => {
+                *test = Arc::new(done.pop().unwrap());
+                *cons = Arc::new(done.pop().unwrap());
+                *alt = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Member(_, obj, prop) => {
+                *obj = Arc::new(done.pop().unwrap());
+                *prop = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Constant(_)
+            | JsValue::FreeVar(_)
+            | JsValue::Variable(_)
+            | JsValue::Module(..)
+            | JsValue::Url(_, _)
+            | JsValue::WellKnownObject(_)
+            | JsValue::WellKnownFunction(_)
+            | JsValue::Unknown { .. }
+            | JsValue::Argument(..) => {}
+        }
+        self.update_total_nodes();
+    }
+
     /// Calls a function for each child of the node. Allows mutating the node.
     /// Updates the total nodes count after mutation.
     pub fn for_each_children_mut(
@@ -2523,7 +2700,7 @@ impl JsValue {
                 modified
             }
             JsValue::Not(_, value) => {
-                let modified = visitor(value);
+                let modified = visitor(Arc::make_mut(value));
                 if modified {
                     self.update_total_nodes();
                 }
@@ -2554,7 +2731,7 @@ impl JsValue {
                 modified
             }
             JsValue::New(_, callee, list) => {
-                let mut modified = visitor(callee);
+                let mut modified = visitor(Arc::make_mut(callee));
                 for item in list.iter_mut() {
                     if visitor(item) {
                         modified = true
@@ -2566,7 +2743,7 @@ impl JsValue {
                 modified
             }
             JsValue::Call(_, callee, list) => {
-                let mut modified = visitor(callee);
+                let mut modified = visitor(Arc::make_mut(callee));
                 for item in list.iter_mut() {
                     if visitor(item) {
                         modified = true
@@ -2590,8 +2767,8 @@ impl JsValue {
                 modified
             }
             JsValue::MemberCall(_, obj, prop, list) => {
-                let m1 = visitor(obj);
-                let m2 = visitor(prop);
+                let m1 = visitor(Arc::make_mut(obj));
+                let m2 = visitor(Arc::make_mut(prop));
                 let mut modified = m1 || m2;
                 for item in list.iter_mut() {
                     if visitor(item) {
@@ -2604,7 +2781,7 @@ impl JsValue {
                 modified
             }
             JsValue::Function(_, _, return_value) => {
-                let modified = visitor(return_value);
+                let modified = visitor(Arc::make_mut(return_value));
 
                 if modified {
                     self.update_total_nodes();
@@ -2612,8 +2789,8 @@ impl JsValue {
                 modified
             }
             JsValue::Binary(_, a, _, b) => {
-                let m1 = visitor(a);
-                let m2 = visitor(b);
+                let m1 = visitor(Arc::make_mut(a));
+                let m2 = visitor(Arc::make_mut(b));
                 let modified = m1 || m2;
                 if modified {
                     self.update_total_nodes();
@@ -2621,9 +2798,9 @@ impl JsValue {
                 modified
             }
             JsValue::Tenary(_, test, cons, alt) => {
-                let m1 = visitor(test);
-                let m2 = visitor(cons);
-                let m3 = visitor(alt);
+                let m1 = visitor(Arc::make_mut(test));
+                let m2 = visitor(Arc::make_mut(cons));
+                let m3 = visitor(Arc::make_mut(alt));
                 let modified = m1 || m2 || m3;
                 if modified {
                     self.update_total_nodes();
@@ -2631,8 +2808,8 @@ impl JsValue {
                 modified
             }
             JsValue::Member(_, obj, prop) => {
-                let m1 = visitor(obj);
-                let m2 = visitor(prop);
+                let m1 = visitor(Arc::make_mut(obj));
+                let m2 = visitor(Arc::make_mut(prop));
                 let modified = m1 || m2;
                 if modified {
                     self.update_total_nodes();
@@ -2644,7 +2821,7 @@ impl JsValue {
             | JsValue::TypeOf(_, operand)
             | JsValue::Promise(_, operand)
             | JsValue::Awaited(_, operand) => {
-                let modified = visitor(operand);
+                let modified = visitor(Arc::make_mut(operand));
                 if modified {
                     self.update_total_nodes();
                 }
@@ -2671,22 +2848,22 @@ impl JsValue {
     ) -> bool {
         match self {
             JsValue::New(_, callee, list) if !list.is_empty() => {
-                let m = visitor(callee);
+                let m = visitor(Arc::make_mut(callee));
                 if m {
                     self.update_total_nodes();
                 }
                 m
             }
             JsValue::Call(_, callee, list) if !list.is_empty() => {
-                let m = visitor(callee);
+                let m = visitor(Arc::make_mut(callee));
                 if m {
                     self.update_total_nodes();
                 }
                 m
             }
             JsValue::MemberCall(_, obj, prop, list) if !list.is_empty() => {
-                let m1 = visitor(obj);
-                let m2 = visitor(prop);
+                let m1 = visitor(Arc::make_mut(obj));
+                let m2 = visitor(Arc::make_mut(prop));
                 let modified = m1 || m2;
                 if modified {
                     self.update_total_nodes();
@@ -2694,7 +2871,7 @@ impl JsValue {
                 modified
             }
             JsValue::Member(_, obj, _) => {
-                let m = visitor(obj);
+                let m = visitor(Arc::make_mut(obj));
                 if m {
                     self.update_total_nodes();
                 }
@@ -2748,7 +2925,7 @@ impl JsValue {
                 modified
             }
             JsValue::Member(_, _, prop) => {
-                let m = visitor(prop);
+                let m = visitor(Arc::make_mut(prop));
                 if m {
                     self.update_total_nodes();
                 }
@@ -2756,6 +2933,118 @@ impl JsValue {
             }
             _ => self.for_each_children_mut(visitor),
         }
+    }
+
+    /// Takes early children out of the value, avoiding `Arc::make_mut`.
+    /// Returns whether any early children were taken.
+    pub fn take_early_children(&mut self, visitor: &mut impl FnMut(JsValue)) -> bool {
+        fn take_arc(arc: &mut Arc<JsValue>) -> JsValue {
+            let taken = std::mem::replace(arc, DEFAULT_JS_VALUE_ARC.clone());
+            Arc::try_unwrap(taken).unwrap_or_else(|arc| (*arc).clone())
+        }
+
+        match self {
+            JsValue::New(_, callee, list) if !list.is_empty() => {
+                visitor(take_arc(callee));
+                true
+            }
+            JsValue::Call(_, callee, list) if !list.is_empty() => {
+                visitor(take_arc(callee));
+                true
+            }
+            JsValue::MemberCall(_, obj, prop, list) if !list.is_empty() => {
+                visitor(take_arc(obj));
+                visitor(take_arc(prop));
+                true
+            }
+            JsValue::Member(_, obj, _) => {
+                visitor(take_arc(obj));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Puts early children back from done stack.
+    pub fn put_early_children_from_done(&mut self, done: &mut Vec<JsValue>) {
+        match self {
+            JsValue::New(_, callee, list) if !list.is_empty() => {
+                *callee = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Call(_, callee, list) if !list.is_empty() => {
+                *callee = Arc::new(done.pop().unwrap());
+            }
+            JsValue::MemberCall(_, obj, prop, list) if !list.is_empty() => {
+                *obj = Arc::new(done.pop().unwrap());
+                *prop = Arc::new(done.pop().unwrap());
+            }
+            JsValue::Member(_, obj, _) => {
+                *obj = Arc::new(done.pop().unwrap());
+            }
+            _ => {}
+        }
+        self.update_total_nodes();
+    }
+
+    /// Takes late children out of the value, avoiding `Arc::make_mut`.
+    pub fn take_late_children(&mut self, visitor: &mut impl FnMut(JsValue)) {
+        fn take_arc(arc: &mut Arc<JsValue>) -> JsValue {
+            let taken = std::mem::replace(arc, DEFAULT_JS_VALUE_ARC.clone());
+            Arc::try_unwrap(taken).unwrap_or_else(|arc| (*arc).clone())
+        }
+
+        match self {
+            JsValue::New(_, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::Call(_, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::MemberCall(_, _, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    visitor(take(item));
+                }
+            }
+            JsValue::Member(_, _, prop) => {
+                visitor(take_arc(prop));
+            }
+            _ => {
+                self.take_children(visitor);
+            }
+        }
+    }
+
+    /// Puts late children back from done stack.
+    pub fn put_late_children_from_done(&mut self, done: &mut Vec<JsValue>) {
+        match self {
+            JsValue::New(_, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::Call(_, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::MemberCall(_, _, _, list) if !list.is_empty() => {
+                for item in list.iter_mut() {
+                    *item = done.pop().unwrap();
+                }
+            }
+            JsValue::Member(_, _, prop) => {
+                *prop = Arc::new(done.pop().unwrap());
+            }
+            _ => {
+                self.put_children_from_done(done);
+                return; // put_children_from_done already calls update_total_nodes
+            }
+        }
+        self.update_total_nodes();
     }
 
     /// Visit the node and all its children with a function.
@@ -3439,7 +3728,7 @@ pub enum WellKnownFunctionKind {
     PathJoin,
     PathDirname,
     /// `0` is the current working directory.
-    PathResolve(Box<JsValue>),
+    PathResolve(Arc<JsValue>),
     Import,
     Require,
     RequireResolve,
@@ -3529,93 +3818,99 @@ pub mod test_utils {
     ) -> Result<(JsValue, bool)> {
         let ImportAttributes { ignore, .. } = *attributes;
         let mut new_value = match v {
-            JsValue::Call(
-                _,
-                box JsValue::WellKnownFunction(WellKnownFunctionKind::Import),
-                ref args,
-            ) => match &args[0] {
-                JsValue::Constant(ConstantValue::Str(v)) => {
-                    JsValue::promise(JsValue::Module(ModuleValue {
-                        module: v.as_atom().into_owned().into(),
-                        annotations: ImportAnnotations::default(),
-                    }))
+            JsValue::Call(_, ref callee, ref args)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(WellKnownFunctionKind::Import)
+                ) =>
+            {
+                match &args[0] {
+                    JsValue::Constant(ConstantValue::Str(v)) => {
+                        JsValue::promise(JsValue::Module(ModuleValue {
+                            module: v.as_atom().into_owned().into(),
+                            annotations: ImportAnnotations::default(),
+                        }))
+                    }
+                    _ => v.into_unknown(true, "import() non constant"),
                 }
-                _ => v.into_unknown(true, "import() non constant"),
-            },
-            JsValue::Call(
-                _,
-                box JsValue::WellKnownFunction(WellKnownFunctionKind::CreateRequire),
-                ref args,
-            ) => {
-                if let [
-                    JsValue::Member(
-                        _,
-                        box JsValue::WellKnownObject(WellKnownObjectKind::ImportMeta),
-                        box JsValue::Constant(ConstantValue::Str(prop)),
-                    ),
-                ] = &args[..]
-                    && prop.as_str() == "url"
+            }
+            JsValue::Call(_, ref callee, ref args)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(WellKnownFunctionKind::CreateRequire)
+                ) =>
+            {
+                if let [JsValue::Member(_, obj, prop)] = &args[..]
+                    && matches!(
+                        obj.as_ref(),
+                        JsValue::WellKnownObject(WellKnownObjectKind::ImportMeta)
+                    )
+                    && matches!(prop.as_ref(), JsValue::Constant(ConstantValue::Str(p)) if p.as_str() == "url")
                 {
                     JsValue::WellKnownFunction(WellKnownFunctionKind::Require)
                 } else {
                     v.into_unknown(true, "createRequire() non constant")
                 }
             }
-            JsValue::Call(
-                _,
-                box JsValue::WellKnownFunction(WellKnownFunctionKind::RequireResolve),
-                ref args,
-            ) => match &args[0] {
-                JsValue::Constant(v) => (v.to_string() + "/resolved/lib/index.js").into(),
-                _ => v.into_unknown(true, "require.resolve non constant"),
-            },
-            JsValue::Call(
-                _,
-                box JsValue::WellKnownFunction(WellKnownFunctionKind::RequireContext),
-                ref args,
-            ) => match parse_require_context(args) {
-                Ok(options) => {
-                    let mut map = FxIndexMap::default();
-
-                    map.insert(
-                        rcstr!("./a"),
-                        format!("[context: {}]/a", options.dir).into(),
-                    );
-                    map.insert(
-                        rcstr!("./b"),
-                        format!("[context: {}]/b", options.dir).into(),
-                    );
-                    map.insert(
-                        rcstr!("./c"),
-                        format!("[context: {}]/c", options.dir).into(),
-                    );
-
-                    JsValue::WellKnownFunction(WellKnownFunctionKind::RequireContextRequire(
-                        RequireContextValue(map),
-                    ))
+            JsValue::Call(_, ref callee, ref args)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(WellKnownFunctionKind::RequireResolve)
+                ) =>
+            {
+                match &args[0] {
+                    JsValue::Constant(v) => (v.to_string() + "/resolved/lib/index.js").into(),
+                    _ => v.into_unknown(true, "require.resolve non constant"),
                 }
-                Err(err) => v.into_unknown(true, PrettyPrintError(&err).to_string()),
-            },
-            JsValue::New(
-                _,
-                box JsValue::WellKnownFunction(WellKnownFunctionKind::URLConstructor),
-                ref args,
-            ) => {
+            }
+            JsValue::Call(_, ref callee, ref args)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(WellKnownFunctionKind::RequireContext)
+                ) =>
+            {
+                match parse_require_context(args) {
+                    Ok(options) => {
+                        let mut map = FxIndexMap::default();
+
+                        map.insert(
+                            rcstr!("./a"),
+                            format!("[context: {}]/a", options.dir).into(),
+                        );
+                        map.insert(
+                            rcstr!("./b"),
+                            format!("[context: {}]/b", options.dir).into(),
+                        );
+                        map.insert(
+                            rcstr!("./c"),
+                            format!("[context: {}]/c", options.dir).into(),
+                        );
+
+                        JsValue::WellKnownFunction(WellKnownFunctionKind::RequireContextRequire(
+                            RequireContextValue(map),
+                        ))
+                    }
+                    Err(err) => v.into_unknown(true, PrettyPrintError(&err).to_string()),
+                }
+            }
+            JsValue::New(_, ref callee, ref args)
+                if matches!(
+                    callee.as_ref(),
+                    JsValue::WellKnownFunction(WellKnownFunctionKind::URLConstructor)
+                ) =>
+            {
                 if let [
                     JsValue::Constant(ConstantValue::Str(url)),
-                    JsValue::Member(
-                        _,
-                        box JsValue::WellKnownObject(WellKnownObjectKind::ImportMeta),
-                        box JsValue::Constant(ConstantValue::Str(prop)),
-                    ),
+                    JsValue::Member(_, obj, prop),
                 ] = &args[..]
+                    && matches!(
+                        obj.as_ref(),
+                        JsValue::WellKnownObject(WellKnownObjectKind::ImportMeta)
+                    )
+                    && matches!(prop.as_ref(), JsValue::Constant(ConstantValue::Str(p)) if p.as_str() == "url")
                 {
-                    if prop.as_str() == "url" {
-                        // TODO avoid clone
-                        JsValue::Url(url.clone(), JsValueUrlKind::Relative)
-                    } else {
-                        v.into_unknown(true, "new non constant")
-                    }
+                    // TODO avoid clone
+                    JsValue::Url(url.clone(), JsValueUrlKind::Relative)
                 } else {
                     v.into_unknown(true, "new non constant")
                 }
@@ -3670,7 +3965,7 @@ pub mod test_utils {
 
 #[cfg(test)]
 mod tests {
-    use std::{mem::take, path::PathBuf, time::Instant};
+    use std::{mem::take, path::PathBuf, sync::Arc, time::Instant};
 
     use parking_lot::Mutex;
     use rustc_hash::FxHashMap;
@@ -3934,7 +4229,7 @@ mod tests {
                             } => {
                                 let (condition, steps) = resolve(
                                     &var_graph,
-                                    *condition,
+                                    Arc::unwrap_or_clone(condition),
                                     ImportAttributes::empty_ref(),
                                     &var_cache,
                                 )
@@ -3989,7 +4284,7 @@ mod tests {
                             } => {
                                 let (func, steps) = resolve(
                                     &var_graph,
-                                    *func,
+                                    Arc::unwrap_or_clone(func),
                                     eval_context.imports.get_attributes(span),
                                     &var_cache,
                                 )
@@ -3999,9 +4294,9 @@ mod tests {
                                 resolved.push((
                                     format!("{parent} -> {i} call"),
                                     if new {
-                                        JsValue::new(Box::new(func), new_args)
+                                        JsValue::new(Arc::new(func), new_args)
                                     } else {
-                                        JsValue::call(Box::new(func), new_args)
+                                        JsValue::call(Arc::new(func), new_args)
                                     },
                                 ));
                                 steps
@@ -4016,14 +4311,14 @@ mod tests {
                             Effect::TypeOf { arg, .. } => {
                                 let (arg, steps) = resolve(
                                     &var_graph,
-                                    *arg,
+                                    Arc::unwrap_or_clone(arg),
                                     ImportAttributes::empty_ref(),
                                     &var_cache,
                                 )
                                 .await;
                                 resolved.push((
                                     format!("{parent} -> {i} typeof"),
-                                    JsValue::type_of(Box::new(arg)),
+                                    JsValue::type_of(Arc::new(arg)),
                                 ));
                                 steps
                             }
@@ -4032,14 +4327,14 @@ mod tests {
                             } => {
                                 let (obj, obj_steps) = resolve(
                                     &var_graph,
-                                    *obj,
+                                    Arc::unwrap_or_clone(obj),
                                     ImportAttributes::empty_ref(),
                                     &var_cache,
                                 )
                                 .await;
                                 let (prop, prop_steps) = resolve(
                                     &var_graph,
-                                    *prop,
+                                    Arc::unwrap_or_clone(prop),
                                     ImportAttributes::empty_ref(),
                                     &var_cache,
                                 )
@@ -4048,7 +4343,7 @@ mod tests {
                                     handle_args(args, &mut queue, &var_graph, &var_cache, i).await;
                                 resolved.push((
                                     format!("{parent} -> {i} member call"),
-                                    JsValue::member_call(Box::new(obj), Box::new(prop), new_args),
+                                    JsValue::member_call(Arc::new(obj), Arc::new(prop), new_args),
                                 ));
                                 obj_steps + prop_steps
                             }
@@ -4058,7 +4353,7 @@ mod tests {
                                 resolved.push((
                                     format!("{parent} -> {i} dynamic import"),
                                     JsValue::call(
-                                        Box::new(JsValue::FreeVar("import".into())),
+                                        Arc::new(JsValue::FreeVar("import".into())),
                                         new_args,
                                     ),
                                 ));
