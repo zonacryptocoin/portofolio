@@ -24,6 +24,10 @@ import {
 } from '../../../shared/lib/entry-constants'
 import { normalizePathSep } from '../../../shared/lib/page-path/normalize-path-sep'
 import type { RouteInfo, SlotInfo } from '../../../build/file-classifier'
+import type {
+  RootParamInfo,
+  RootParamValueType,
+} from './root-params-type-utils'
 
 // Internal route info with extracted params for the manifest
 interface ManifestRouteInfo {
@@ -48,6 +52,8 @@ export interface RouteTypesManifest {
   pageApiRoutes: Set<string>
   /** Direct mapping from file paths to routes for validation */
   filePathToRoute: Map<string, string>
+  /** Root params collected from root layouts, with their possible runtime value types */
+  rootParams?: Map<string, RootParamInfo>
 }
 
 // Convert a custom-route source string (`/blog/:slug`, `/docs/:path*`, ...)
@@ -142,6 +148,64 @@ function resolveInterceptingRoute(route: string): string {
     // If parsing fails, fall back to the original route
     return route
   }
+}
+
+/**
+ * Collects root params from the manifest's layout routes with universality tracking.
+ * A root layout is the shallowest layout in each branch — no ancestor layout above it.
+ * A param is "universal" if it appears in ALL root layouts.
+ *
+ * Uses the already-extracted `groups` from `manifest.layoutRoutes` (via `getRouteRegex`)
+ * rather than re-parsing segments.
+ */
+function collectRootParamsFromLayouts(
+  layoutRoutes: RouteTypesManifest['layoutRoutes']
+): Map<string, RootParamInfo> {
+  const routes = Object.keys(layoutRoutes)
+
+  // Find root layouts: layouts with no ancestor layout above them.
+  const rootLayoutRoutes = routes.filter(
+    (route) =>
+      !routes.some(
+        (other) =>
+          other !== route && (other === '/' || route.startsWith(other + '/'))
+      )
+  )
+
+  if (rootLayoutRoutes.length === 0) {
+    return new Map()
+  }
+
+  // Build the params map directly. The same param name can have different
+  // runtime shapes across roots, so track the emitted union members directly.
+  const rootParams = new Map<string, RootParamInfo>()
+
+  for (const route of rootLayoutRoutes) {
+    for (const [name, group] of Object.entries(layoutRoutes[route].groups)) {
+      const info = rootParams.get(name) ?? new Set<RootParamValueType>()
+
+      info.add(group.repeat ? 'string[]' : 'string')
+      if (group.optional) {
+        info.add('undefined')
+      }
+
+      rootParams.set(name, info)
+    }
+  }
+
+  // Any param missing from a root layout can be undefined.
+  if (rootLayoutRoutes.length > 1) {
+    for (const route of rootLayoutRoutes) {
+      const routeGroups = layoutRoutes[route].groups
+      for (const [name, info] of rootParams) {
+        if (!(name in routeGroups)) {
+          info.add('undefined')
+        }
+      }
+    }
+  }
+
+  return rootParams
 }
 
 /**
@@ -349,6 +413,9 @@ export async function createRouteTypesManifest({
       }
     }
   }
+
+  // Collect root params from layout routes
+  manifest.rootParams = collectRootParamsFromLayouts(manifest.layoutRoutes)
 
   return manifest
 }
