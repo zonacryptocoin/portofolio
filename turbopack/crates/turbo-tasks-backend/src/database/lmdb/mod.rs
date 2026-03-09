@@ -1,19 +1,45 @@
+mod extended_key;
+mod tx_cache;
+
 use std::{fs::create_dir_all, path::Path, thread::available_parallelism};
 
 use anyhow::{Context, Result};
-use lmdb::{
-    Database, DatabaseFlags, Environment, EnvironmentFlags, RoTransaction, RwTransaction,
-    Transaction, WriteFlags,
-};
+use lmdb::{Database, DatabaseFlags, Environment, EnvironmentFlags, Transaction, WriteFlags};
 
 use crate::database::{
     key_value_database::{KeySpace, KeyValueDatabase},
+    lmdb::tx_cache::{RoTransactionGuard, RwTransactionGuard, TxCache},
     write_batch::{BaseWriteBatch, SerialWriteBatch, WriteBatch, WriteBuffer},
 };
 
-mod extended_key;
+pub struct LmdbValueBuffer<'l> {
+    ptr: *const u8,
+    len: usize,
+    _guard: RoTransactionGuard<'l>,
+}
+
+impl<'l> LmdbValueBuffer<'l> {
+    fn from_raw_parts(ptr: *const u8, len: usize, guard: RoTransactionGuard<'l>) -> Self {
+        Self {
+            ptr,
+            len,
+            _guard: guard,
+        }
+    }
+}
+
+impl AsRef<[u8]> for LmdbValueBuffer<'_> {
+    fn as_ref(&self) -> &[u8] {
+        // Safety: ptr/len points into LMDB value memory owned by the guarded read transaction.
+        // The guard keeps that transaction alive for at least as long as this value buffer.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
 
 pub struct LmbdKeyValueDatabase {
+    // Safety: this cache references data stored inside of `env`'s internals and must be dropped
+    // before `env`.
+    tx_cache: TxCache,
     env: Environment,
     infra_db: Database,
     data_db: Database,
@@ -30,13 +56,15 @@ impl LmbdKeyValueDatabase {
         #[cfg(not(target_arch = "x86"))]
         const MAP_SIZE: usize = 40 * 1024 * 1024 * 1024;
 
+        let max_read_tx_per_generation = available_parallelism().map_or(4, |v| v.get()).max(8);
         let env = Environment::new()
             .set_flags(
                 EnvironmentFlags::WRITE_MAP
                     | EnvironmentFlags::NO_META_SYNC
+                    // NO_TLS is needed for memory safety in `tx_cache`
                     | EnvironmentFlags::NO_TLS,
             )
-            .set_max_readers((available_parallelism().map_or(16, |v| v.get()) * 8) as u32)
+            .set_max_readers(max_read_tx_per_generation as u32 * 8)
             .set_max_dbs(4)
             .set_map_size(MAP_SIZE)
             .open(path)?;
@@ -45,6 +73,7 @@ impl LmbdKeyValueDatabase {
         let meta_db = env.create_db(Some("meta"), DatabaseFlags::INTEGER_KEY)?;
         let task_cache_db = env.create_db(Some("task_cache"), DatabaseFlags::empty())?;
         Ok(LmbdKeyValueDatabase {
+            tx_cache: TxCache::new(&env, max_read_tx_per_generation),
             env,
             infra_db,
             data_db,
@@ -61,44 +90,58 @@ impl LmbdKeyValueDatabase {
             KeySpace::TaskCache => self.task_cache_db,
         }
     }
+
+    fn get_read_tx(&self) -> RoTransactionGuard<'_> {
+        self.tx_cache.get_read_tx()
+    }
+
+    fn get_write_tx(&self) -> Result<RwTransactionGuard<'_>> {
+        self.tx_cache.get_write_tx(&self.env)
+    }
+
+    fn get_from_tx<'tx>(
+        tx: &'tx impl Transaction,
+        db: Database,
+        key: &[u8],
+    ) -> Result<Option<&'tx [u8]>> {
+        match extended_key::get(tx, db, key) {
+            Ok(result) => Ok(Some(result)),
+            Err(lmdb::Error::NotFound) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
 }
 
 impl KeyValueDatabase for LmbdKeyValueDatabase {
-    type ReadTransaction<'l>
-        = RoTransaction<'l>
-    where
-        Self: 'l;
+    type ValueBuffer<'l> = LmdbValueBuffer<'l>;
 
-    fn begin_read_transaction(&self) -> Result<Self::ReadTransaction<'_>> {
-        Ok(self.env.begin_ro_txn()?)
+    fn get<'l>(&'l self, key_space: KeySpace, key: &[u8]) -> Result<Option<Self::ValueBuffer<'l>>> {
+        let tx = self.get_read_tx();
+        let Some(value) = Self::get_from_tx(&**tx, self.db(key_space), key)? else {
+            return Ok(None);
+        };
+        Ok(Some(LmdbValueBuffer::from_raw_parts(
+            value.as_ptr(),
+            value.len(),
+            tx,
+        )))
     }
 
-    type ValueBuffer<'l> = &'l [u8];
-
-    fn get<'l, 'db: 'l>(
+    fn batch_get<'l>(
         &'l self,
-        transaction: &'l Self::ReadTransaction<'db>,
-        key_space: super::key_value_database::KeySpace,
-        key: &[u8],
-    ) -> Result<Option<Self::ValueBuffer<'l>>> {
-        let db = match key_space {
-            KeySpace::Infra => self.infra_db,
-            KeySpace::TaskMeta => self.meta_db,
-            KeySpace::TaskData => self.data_db,
-            KeySpace::TaskCache => self.task_cache_db,
-        };
-
-        let value = match extended_key::get(transaction, db, key) {
-            Ok(result) => result,
-            Err(err) => {
-                if err == lmdb::Error::NotFound {
-                    return Ok(None);
-                } else {
-                    return Err(err.into());
-                }
-            }
-        };
-        Ok(Some(value))
+        key_space: KeySpace,
+        keys: &[&[u8]],
+    ) -> Result<Vec<Option<Self::ValueBuffer<'l>>>> {
+        let tx = self.get_read_tx();
+        let db = self.db(key_space);
+        keys.iter()
+            .map(|key| {
+                let value = Self::get_from_tx(&**tx, db, key)?;
+                Ok(value.map(|value| {
+                    LmdbValueBuffer::from_raw_parts(value.as_ptr(), value.len(), tx.clone())
+                }))
+            })
+            .collect()
     }
 
     type SerialWriteBatch<'l>
@@ -110,14 +153,14 @@ impl KeyValueDatabase for LmbdKeyValueDatabase {
         &self,
     ) -> Result<WriteBatch<'_, Self::SerialWriteBatch<'_>, Self::ConcurrentWriteBatch<'_>>> {
         Ok(WriteBatch::serial(LmbdWriteBatch {
-            tx: self.env.begin_rw_txn()?,
+            write_tx_guard: self.get_write_tx()?,
             this: self,
         }))
     }
 }
 
 pub struct LmbdWriteBatch<'l> {
-    tx: RwTransaction<'l>,
+    write_tx_guard: RwTransactionGuard<'l>,
     this: &'l LmbdKeyValueDatabase,
 }
 
@@ -132,21 +175,12 @@ impl<'a> BaseWriteBatch<'a> for LmbdWriteBatch<'a> {
     where
         'a: 'l,
     {
-        match extended_key::get(&self.tx, self.this.db(key_space), key) {
-            Ok(value) => Ok(Some(value)),
-            Err(err) => {
-                if err == lmdb::Error::NotFound {
-                    Ok(None)
-                } else {
-                    Err(err.into())
-                }
-            }
-        }
+        LmbdKeyValueDatabase::get_from_tx(&*self.write_tx_guard, self.this.db(key_space), key)
     }
 
     fn commit(self) -> Result<()> {
-        self.tx.commit()?;
-        Ok(())
+        let Self { write_tx_guard, .. } = self;
+        write_tx_guard.commit()
     }
 }
 
@@ -158,7 +192,7 @@ impl<'a> SerialWriteBatch<'a> for LmbdWriteBatch<'a> {
         value: WriteBuffer<'_>,
     ) -> Result<()> {
         extended_key::put(
-            &mut self.tx,
+            &mut self.write_tx_guard,
             self.this.db(key_space),
             &key,
             &value,
@@ -169,7 +203,7 @@ impl<'a> SerialWriteBatch<'a> for LmbdWriteBatch<'a> {
 
     fn delete(&mut self, key_space: KeySpace, key: WriteBuffer<'_>) -> Result<()> {
         extended_key::delete(
-            &mut self.tx,
+            &mut self.write_tx_guard,
             self.this.db(key_space),
             &key,
             WriteFlags::empty(),
