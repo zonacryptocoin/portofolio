@@ -13,7 +13,7 @@ describe('Invalid Prerender Catchall Params', () => {
         const out = await nextBuild(appDir, [], { stderr: true })
         expect(out.stderr).toMatch(`Build error occurred`)
         expect(out.stderr).toMatch(
-          'A required parameter (slug) was not provided as an array received string in getStaticPaths for /[...slug]'
+          'Parameter "slug" in getStaticPaths must be an array, got string ("hello") for /[...slug]'
         )
       })
     }
