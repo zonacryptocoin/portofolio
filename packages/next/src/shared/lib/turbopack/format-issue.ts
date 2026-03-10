@@ -1,10 +1,57 @@
-import type { Issue, PlainTraceItem } from '../../../build/swc/types'
+import type {
+  Issue,
+  IssueSource,
+  PlainTraceItem,
+} from '../../../build/swc/types'
 
 import isInternal from '../is-internal'
 import { codeFrameColumns } from '../errors/code-frame'
 import { renderStyledStringToErrorAnsi } from './utils'
 
 const VERBOSE_ISSUES = !!process.env.NEXT_TURBOPACK_VERBOSE_ISSUES
+
+function formatFilePath(filePath: string): string {
+  return filePath
+    .replace('[project]/', './')
+    .replaceAll('/./', '/')
+    .replace('\\\\?\\', '')
+}
+
+/**
+ * Renders the code frame for an IssueSource (the highlighted snippet).
+ * Returns empty string if the source has no range, no content, or
+ * points to an internal (Next.js/React) file.
+ *
+ * When `includeLocation` is true, prepends a `filePath:line:column` header.
+ * The primary source omits this (the location is already in the issue title),
+ * while additional sources include it.
+ */
+function formatSourceCodeFrame(
+  source: IssueSource,
+  filePath: string,
+  includeLocation: boolean
+): string {
+  if (!source.range || !source.source.content || isInternal(filePath)) {
+    return ''
+  }
+  const { start, end } = source.range
+  let result = ''
+  if (includeLocation) {
+    result += `${formatFilePath(filePath)}:${start.line + 1}:${start.column + 1}\n`
+  }
+  const frame = codeFrameColumns(
+    source.source.content,
+    {
+      start: { line: start.line + 1, column: start.column + 1 },
+      end: { line: end.line + 1, column: end.column + 1 },
+    },
+    { color: true }
+  )
+  if (frame) {
+    result += frame.trimEnd() + '\n\n'
+  }
+  return result
+}
 
 export function formatIssue(issue: Issue) {
   const { filePath, title, description, detail, source, importTraces } = issue
@@ -22,10 +69,7 @@ export function formatIssue(issue: Issue) {
     documentationLink = 'https://nextjs.org/docs/messages/module-not-found'
   }
 
-  const formattedFilePath = filePath
-    .replace('[project]/', './')
-    .replaceAll('/./', '/')
-    .replace('\\\\?\\', '')
+  const formattedFilePath = formatFilePath(filePath)
 
   let message = ''
 
@@ -41,32 +85,10 @@ export function formatIssue(issue: Issue) {
   }
   message += '\n'
 
-  if (
-    source?.range &&
-    source.source.content &&
-    // ignore Next.js/React internals, as these can often be huge bundled files.
-    !isInternal(filePath)
-  ) {
-    const { start, end } = source.range
-
+  if (source) {
     // TODO(lukesandberg): move codeFrame formatting into turbopack, it would be more efficient than passing the source back and forth
-    const frame = codeFrameColumns(
-      source.source.content,
-      {
-        start: {
-          line: start.line + 1,
-          column: start.column + 1,
-        },
-        end: {
-          line: end.line + 1,
-          column: end.column + 1,
-        },
-      },
-      { color: true }
-    )
-    if (frame) {
-      message += frame.trimEnd() + '\n\n'
-    }
+    // Primary source: location is already in the message title above, so skip it here
+    message += formatSourceCodeFrame(source, filePath, false)
   }
 
   if (description) {
@@ -86,6 +108,19 @@ export function formatIssue(issue: Issue) {
   // TODO: make it easier to enable this for debugging
   if (VERBOSE_ISSUES && detail) {
     message += renderStyledStringToErrorAnsi(detail) + '\n\n'
+  }
+
+  // Render additional sources (e.g., generated code from a loader)
+  for (const additional of issue.additionalSources ?? []) {
+    // Additional sources need the location header since they aren't part of the title
+    const codeFrame = formatSourceCodeFrame(
+      additional.source,
+      additional.source.source.filePath,
+      true
+    )
+    if (codeFrame) {
+      message += `${additional.description}:\n${codeFrame}`
+    }
   }
 
   if (importTraces?.length) {
