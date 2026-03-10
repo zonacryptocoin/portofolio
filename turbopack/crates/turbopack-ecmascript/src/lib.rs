@@ -2745,6 +2745,10 @@ impl CodeGenResultComments {
         pos: BytePos,
         lookup_table: &mut Vec<ModulePosition>,
     ) -> Result<BytePos> {
+        if pos.is_pure() || pos.is_placeholder() || pos == BytePos::SYNTHESIZED {
+            return Ok(pos);
+        }
+
         let mut push = |module: u32, pos_u32: u32| -> Result<u32> {
             let ix = lookup_table.len() as u32;
             if ix >= 1 << 30 {
@@ -2764,6 +2768,10 @@ impl CodeGenResultComments {
         if pos.is_dummy() {
             // nothing to decode
             panic!("Cannot decode dummy BytePos");
+        }
+
+        if pos.is_pure() || pos.is_placeholder() || pos == BytePos::SYNTHESIZED {
+            return (0, pos);
         }
 
         let header_width = modules_header_width + 2;
