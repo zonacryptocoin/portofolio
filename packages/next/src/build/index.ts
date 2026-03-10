@@ -216,6 +216,7 @@ import {
   writeRouteTypesManifest,
   writeValidatorFile,
 } from '../server/lib/router-utils/route-types-utils'
+import { writeRootParamsTypes } from '../server/lib/router-utils/root-params-type-utils'
 import { Lockfile } from './lockfile'
 import {
   buildPrefetchSegmentDataRoute,
@@ -1401,6 +1402,12 @@ export default async function build(
             routeTypesManifest,
             validatorFilePath,
             Boolean(config.experimental.strictRouteTypes)
+          )
+
+          await writeRootParamsTypes(
+            routeTypesManifest,
+            path.join(distDir, 'types', 'root-params.d.ts'),
+            config
           )
         })
 
