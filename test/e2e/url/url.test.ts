@@ -20,7 +20,6 @@ describe(`Handle new URL asset references`, () => {
         ? 'test-immutable-tkn-7890'
         : undefined,
     },
-    skipDeployment: true,
   })
 
   if (skipped) {
