@@ -292,6 +292,12 @@ export interface DynamicPrerenderManifestRoute {
   fallback: Fallback
 
   /**
+   * Whether this dynamic fallback shell has at least one concrete static
+   * prerendered pathname in the subtree addressed by its known params.
+   */
+  hasStaticPrerenderedRoutes?: boolean
+
+  /**
    * When defined, it describes the revalidation configuration for the fallback
    * route.
    */
@@ -2063,6 +2069,8 @@ export default async function build(
               defaultLocale: config.i18n?.defaultLocale,
               nextConfigOutput: config.output,
               pprConfig: config.experimental.ppr,
+              partialFallbacksEnabled:
+                config.experimental.partialFallbacks === true,
               cacheLifeProfiles: config.cacheLife,
               buildId,
               clientAssetToken:
@@ -2290,6 +2298,8 @@ export default async function build(
                             cacheMaxMemorySize: config.cacheMaxMemorySize,
                             nextConfigOutput: config.output,
                             pprConfig: config.experimental.ppr,
+                            partialFallbacksEnabled:
+                              config.experimental.partialFallbacks === true,
                             cacheLifeProfiles: config.cacheLife,
                             buildId,
                             clientAssetToken:
@@ -3404,6 +3414,7 @@ export default async function build(
 
                 prerenderManifest.dynamicRoutes[route.pathname] = {
                   experimentalPPR: isRoutePPREnabled,
+                  hasStaticPrerenderedRoutes: route.hasStaticPrerenderedRoutes,
                   renderingMode: isAppPPREnabled
                     ? isRoutePPREnabled
                       ? RenderingMode.PARTIALLY_STATIC

@@ -1,7 +1,7 @@
 import { FallbackMode } from '../../lib/fallback'
 import type { Params } from '../../server/request/params'
 import {
-  assignErrorIfEmpty,
+  assignStaticShellMetadata,
   generateAllParamCombinations,
   calculateFallbackMode,
   filterUniqueParams,
@@ -11,7 +11,7 @@ import type { PrerenderedRoute } from './types'
 import type { WorkStore } from '../../server/app-render/work-async-storage.external'
 import type { AppSegment } from '../segment-config/app/app-segments'
 
-describe('assignErrorIfEmpty', () => {
+describe('assignStaticShellMetadata', () => {
   it('should assign throwOnEmptyStaticShell true for a static route with no children', () => {
     const prerenderedRoutes: PrerenderedRoute[] = [
       {
@@ -25,7 +25,7 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [])
+    assignStaticShellMetadata(prerenderedRoutes, [], true)
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(true)
   })
@@ -57,7 +57,7 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [{ paramName: 'id' }])
+    assignStaticShellMetadata(prerenderedRoutes, [{ paramName: 'id' }], true)
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(true)
@@ -131,10 +131,11 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [
-      { paramName: 'id' },
-      { paramName: 'name' },
-    ])
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [{ paramName: 'id' }, { paramName: 'name' }],
+      true
+    )
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(false)
@@ -188,21 +189,59 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [
-      { paramName: 'id' },
-      { paramName: 'name' },
-      { paramName: 'extra' },
-    ])
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [{ paramName: 'id' }, { paramName: 'name' }, { paramName: 'extra' }],
+      true
+    )
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(false)
     expect(prerenderedRoutes[2].throwOnEmptyStaticShell).toBe(true)
+    expect(prerenderedRoutes[0].hasStaticPrerenderedRoutes).toBe(true)
+    expect(prerenderedRoutes[1].hasStaticPrerenderedRoutes).toBe(false)
+    expect(prerenderedRoutes[2].hasStaticPrerenderedRoutes).toBeUndefined()
   })
 
   it('should handle empty input', () => {
     const prerenderedRoutes: PrerenderedRoute[] = []
-    assignErrorIfEmpty(prerenderedRoutes, [])
+    assignStaticShellMetadata(prerenderedRoutes, [], true)
     expect(prerenderedRoutes).toEqual([])
+  })
+
+  it('should skip hasStaticPrerenderedRoutes when partial fallbacks are disabled', () => {
+    const prerenderedRoutes: PrerenderedRoute[] = [
+      {
+        params: {},
+        pathname: '/[id]',
+        encodedPathname: '/[id]',
+        fallbackRouteParams: [
+          {
+            paramName: 'id',
+            paramType: 'dynamic',
+          },
+        ],
+        fallbackMode: FallbackMode.NOT_FOUND,
+        fallbackRootParams: [],
+        throwOnEmptyStaticShell: true,
+      },
+      {
+        params: { id: '1' },
+        pathname: '/1',
+        encodedPathname: '/1',
+        fallbackRouteParams: [],
+        fallbackMode: FallbackMode.NOT_FOUND,
+        fallbackRootParams: [],
+        throwOnEmptyStaticShell: true,
+      },
+    ]
+
+    assignStaticShellMetadata(prerenderedRoutes, [{ paramName: 'id' }], false)
+
+    expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
+    expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(true)
+    expect(prerenderedRoutes[0].hasStaticPrerenderedRoutes).toBeUndefined()
+    expect(prerenderedRoutes[1].hasStaticPrerenderedRoutes).toBeUndefined()
   })
 
   it('should handle blog/[slug] not throwing when concrete routes exist (from docs example)', () => {
@@ -241,7 +280,7 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [{ paramName: 'slug' }])
+    assignStaticShellMetadata(prerenderedRoutes, [{ paramName: 'slug' }], true)
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false) // Should not throw - has concrete children
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(true) // Should throw - concrete route
@@ -293,10 +332,11 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [
-      { paramName: 'id' },
-      { paramName: 'slug' },
-    ])
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [{ paramName: 'id' }, { paramName: 'slug' }],
+      true
+    )
 
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false) // Should not throw - has children
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(false) // Should not throw - has children
@@ -374,11 +414,15 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [
-      { paramName: 'category' },
-      { paramName: 'subcategory' },
-      { paramName: 'item' },
-    ])
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [
+        { paramName: 'category' },
+        { paramName: 'subcategory' },
+        { paramName: 'item' },
+      ],
+      true
+    )
 
     // All except the last one should not throw on empty static shell
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
@@ -414,14 +458,71 @@ describe('assignErrorIfEmpty', () => {
       },
     ]
 
-    assignErrorIfEmpty(prerenderedRoutes, [
-      { paramName: 'locale' },
-      { paramName: 'segments' },
-    ])
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [{ paramName: 'locale' }, { paramName: 'segments' }],
+      true
+    )
 
     // The route with more fallback params should not throw on empty static shell
     expect(prerenderedRoutes[0].throwOnEmptyStaticShell).toBe(false)
     expect(prerenderedRoutes[1].throwOnEmptyStaticShell).toBe(true)
+  })
+
+  it('should not mark a generic root shell upgradeable from another root branch', () => {
+    const prerenderedRoutes: PrerenderedRoute[] = [
+      {
+        params: {},
+        pathname: '/[lang]/[slug]',
+        encodedPathname: '/[lang]/[slug]',
+        fallbackRouteParams: [
+          {
+            paramName: 'lang',
+            paramType: 'dynamic',
+          },
+          {
+            paramName: 'slug',
+            paramType: 'dynamic',
+          },
+        ],
+        fallbackMode: FallbackMode.NOT_FOUND,
+        fallbackRootParams: ['lang'],
+        throwOnEmptyStaticShell: true,
+      },
+      {
+        params: { lang: 'en' },
+        pathname: '/en/[slug]',
+        encodedPathname: '/en/[slug]',
+        fallbackRouteParams: [
+          {
+            paramName: 'slug',
+            paramType: 'dynamic',
+          },
+        ],
+        fallbackMode: FallbackMode.NOT_FOUND,
+        fallbackRootParams: [],
+        throwOnEmptyStaticShell: true,
+      },
+      {
+        params: { lang: 'en', slug: 'one' },
+        pathname: '/en/one',
+        encodedPathname: '/en/one',
+        fallbackRouteParams: [],
+        fallbackMode: FallbackMode.NOT_FOUND,
+        fallbackRootParams: [],
+        throwOnEmptyStaticShell: true,
+      },
+    ]
+
+    assignStaticShellMetadata(
+      prerenderedRoutes,
+      [{ paramName: 'lang' }, { paramName: 'slug' }],
+      true
+    )
+
+    expect(prerenderedRoutes[0].hasStaticPrerenderedRoutes).toBe(false)
+    expect(prerenderedRoutes[1].hasStaticPrerenderedRoutes).toBe(true)
+    expect(prerenderedRoutes[2].hasStaticPrerenderedRoutes).toBeUndefined()
   })
 })
 
