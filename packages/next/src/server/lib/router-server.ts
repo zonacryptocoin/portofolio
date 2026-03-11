@@ -7,6 +7,7 @@ import type { NextUrlWithParsedQuery, RequestMeta } from '../request-meta'
 import '../node-environment'
 import '../require-hook'
 
+import { existsSync, watch } from 'fs'
 import url from 'url'
 import path from 'path'
 import loadConfig, { type ConfiguredExperimentalFeature } from '../config'
@@ -60,6 +61,7 @@ import {
   isChromeDevtoolsWorkspaceUrl,
 } from './chrome-devtools-workspace'
 import { getNextConfigRuntime, type NextConfigComplete } from '../config-shared'
+import { RESTART_EXIT_CODE } from './utils'
 
 const debug = setupDebug('next:router-server:main')
 const isNextFont = (pathname: string | null) =>
@@ -196,6 +198,26 @@ export async function initialize(opts: {
       bundler: developmentBundler,
       service: devBundlerService,
       config: developmentConfig,
+    }
+
+    // Watch the distDir so we can restart the dev server when it's deleted,
+    // instead of serving broken pages with cryptic ENOENT errors.
+    const distDir = path.join(opts.dir, config.distDir)
+    const distDirLabel =
+      (config as NextConfigComplete).distDirRoot || config.distDir
+    const restartOnDistDirRemoval = () => {
+      if (!existsSync(distDir)) {
+        Log.warn(
+          `The ${distDirLabel} directory was removed while the dev server was running. Restarting...`
+        )
+        process.exit(RESTART_EXIT_CODE)
+      }
+    }
+    try {
+      const watcher = watch(distDir, restartOnDistDirRemoval)
+      watcher.on('error', restartOnDistDirRemoval)
+    } catch {
+      // If we can't set up the watcher (e.g. distDir doesn't exist yet), ignore.
     }
   }
 
