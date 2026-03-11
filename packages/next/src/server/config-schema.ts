@@ -244,6 +244,7 @@ export const experimentalSchema = {
   externalProxyRewritesResolve: z.boolean().optional(),
   exposeTestingApiInProductionBuild: z.boolean().optional(),
   instantNavigationDevToolsToggle: z.boolean().optional(),
+  exposeDevToolsInProductionBuild: z.boolean().optional(),
   fallbackNodePolyfills: z.literal(false).optional(),
   fetchCacheKeyPrefix: z.string().optional(),
   forceSwcTransforms: z.boolean().optional(),
