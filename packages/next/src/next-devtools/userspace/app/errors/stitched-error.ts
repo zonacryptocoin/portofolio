@@ -1,5 +1,5 @@
 import React from 'react'
-import isError from '../../../../lib/is-error'
+import { getProperError } from '../../../../lib/is-error'
 
 const ownerStacks = new WeakMap<Error, string | null>()
 
@@ -8,10 +8,6 @@ export function getOwnerStack(error: Error): string | null | undefined {
 }
 export function setOwnerStack(error: Error, stack: string | null) {
   ownerStacks.set(error, stack)
-}
-
-export function coerceError(value: unknown): Error {
-  return isError(value) ? value : new Error('' + value)
 }
 
 export function setOwnerStackIfAvailable(error: Error): void {
@@ -28,7 +24,7 @@ export function setOwnerStackIfAvailable(error: Error): void {
 }
 
 export function decorateDevError(thrownValue: unknown) {
-  const error = coerceError(thrownValue)
+  const error = getProperError(thrownValue)
   setOwnerStackIfAvailable(error)
   return error
 }
