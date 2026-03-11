@@ -20,8 +20,9 @@ use turbopack_core::{issue::IssueSource, loader::WebpackLoaderItem, source::Sour
 use super::{JsValue, ModuleValue, top_level_await::has_top_level_await};
 use crate::{
     SpecifiedModuleType,
-    analyzer::{ConstantValue, ObjectPart},
+    analyzer::{ConstantString, ConstantValue, ObjectPart},
     magic_identifier,
+    references::cross_module_constants::is_import_name_eligible_for_exports,
     tree_shake::{PartId, find_turbopack_part_id_in_asserts},
 };
 
@@ -32,6 +33,7 @@ pub struct ImportAnnotations {
     #[turbo_tasks(trace_ignore)]
     #[bincode(with_serde)]
     map: BTreeMap<Wtf8Atom, Wtf8Atom>,
+
     /// Parsed turbopack loader configuration from import attributes.
     /// e.g. `import "file" with { turbopackLoader: "raw-loader" }`
     #[turbo_tasks(trace_ignore)]
@@ -39,6 +41,8 @@ pub struct ImportAnnotations {
     turbopack_loader: Option<WebpackLoaderItem>,
     turbopack_rename_as: Option<RcStr>,
     turbopack_module_type: Option<RcStr>,
+
+    turbopack_constants: bool,
 }
 
 /// Enables a specified transition for the annotated import
@@ -64,7 +68,7 @@ impl ImportAnnotations {
             serde_json::Map::new();
         let mut turbopack_rename_as: Option<RcStr> = None;
         let mut turbopack_module_type: Option<RcStr> = None;
-
+        let mut turbopack_constants: bool = false;
         for prop in &with.props {
             let Some(kv) = prop.as_prop().and_then(|p| p.as_key_value()) else {
                 continue;
@@ -105,6 +109,11 @@ impl ImportAnnotations {
                             Some(RcStr::from(s.value.to_string_lossy().into_owned()));
                     }
                 }
+                "turbopackConstants" => {
+                    if let Some(Lit::Str(s)) = kv.value.as_lit() {
+                        turbopack_constants = s.value.to_string_lossy() == "true";
+                    }
+                }
                 _ => {
                     // For all other keys, only accept string values (per spec)
                     if let Some(Lit::Str(str)) = kv.value.as_lit() {
@@ -129,6 +138,7 @@ impl ImportAnnotations {
             turbopack_loader,
             turbopack_rename_as,
             turbopack_module_type,
+            turbopack_constants,
         }
     }
 
@@ -162,6 +172,7 @@ impl ImportAnnotations {
             turbopack_loader: None,
             turbopack_rename_as: None,
             turbopack_module_type: None,
+            turbopack_constants: false,
         })
     }
 
@@ -199,6 +210,11 @@ impl ImportAnnotations {
     /// Returns true if a turbopack loader is configured
     pub fn has_turbopack_loader(&self) -> bool {
         self.turbopack_loader.is_some()
+    }
+
+    /// Returns true if there is a turbopackConstants attribute
+    pub fn has_turbopack_constants(&self) -> bool {
+        self.turbopack_constants
     }
 
     pub fn get(&self, key: &Wtf8Atom) -> Option<&Wtf8Atom> {
@@ -376,29 +392,46 @@ impl ImportMap {
         }
     }
 
-    pub fn get_import(&self, id: &Id) -> Option<JsValue> {
-        if let Some((i, i_sym)) = self.imports.get(id) {
-            let r = &self.references[*i];
-            return Some(JsValue::member(
+    pub fn get_import_for_idx(
+        &self,
+        esm_reference_idx: usize,
+        export: Option<ConstantString>,
+    ) -> JsValue {
+        let r = &self.references[esm_reference_idx];
+        if let Some(export) = export {
+            JsValue::member(
                 Box::new(JsValue::Module(ModuleValue {
                     module: r.module_path.clone(),
                     annotations: r.annotations.clone(),
+                    analyze_for_constants: is_import_name_eligible_for_exports(export.as_str()),
                 })),
-                Box::new(i_sym.clone().into()),
-            ));
-        }
-        if let Some(i) = self.namespace_imports.get(id) {
-            let r = &self.references[*i];
-            return Some(JsValue::Module(ModuleValue {
+                Box::new(JsValue::Constant(ConstantValue::Str(export))),
+            )
+        } else {
+            JsValue::Module(ModuleValue {
                 module: r.module_path.clone(),
                 annotations: r.annotations.clone(),
-            }));
+                analyze_for_constants: false,
+            })
+        }
+    }
+
+    pub fn get_import(&self, id: &Id) -> Option<JsValue> {
+        if let Some((i, i_sym)) = self.imports.get(id) {
+            return Some(self.get_import_for_idx(*i, Some(i_sym.clone().into())));
+        }
+        if let Some(i) = self.namespace_imports.get(id) {
+            return Some(self.get_import_for_idx(*i, None));
         }
         None
     }
 
     pub fn get_attributes(&self, span: Span) -> &ImportAttributes {
         self.attributes.get(&span.lo).unwrap_or_default()
+    }
+
+    pub fn get_annotations(&self, idx: usize) -> Option<&ImportAnnotations> {
+        self.references.get_index(idx).map(|r| &r.annotations)
     }
 
     // TODO this could return &str instead of String to avoid cloning
