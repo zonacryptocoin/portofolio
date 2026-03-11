@@ -4,7 +4,10 @@
 const nextConfig = {
   cacheComponents: true,
   experimental: {
-    prefetchInlining: true,
+    prefetchInlining: {
+      maxSize: Infinity,
+      maxBundleSize: Infinity,
+    },
   },
 }
 
